@@ -37,6 +37,15 @@ def count_all_parameters(model: nn.Module) -> int:
     return sum(p.numel() for p in model.parameters())
 
 
+def get_model_disk_size_mb(model: nn.Module) -> float:
+    """Get the disk size of model weights only (excluding optimizer state) in MB."""
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix='.pt', delete=True) as f:
+        torch.save(model.state_dict(), f.name)
+        size_bytes = os.path.getsize(f.name)
+    return size_bytes / 1024 / 1024
+
+
 def get_gpu_memory_mb() -> float:
     """Get current GPU memory usage in MB."""
     if torch.cuda.is_available():
@@ -326,22 +335,23 @@ def benchmark_transgeo(
 
 def print_results_table(results: dict):
     """Print results in a formatted table."""
-    print("\n" + "=" * 80)
+    print("\n" + "=" * 95)
     print("BENCHMARK RESULTS")
-    print("=" * 80)
+    print("=" * 95)
     
     # Header
-    print(f"\n{'Model':<20} {'GPU Memory (GB)':<18} {'Parameters (M)':<18} {'Inference Time (ms)':<20}")
-    print("-" * 80)
+    print(f"\n{'Model':<20} {'GPU Memory (GB)':<18} {'Parameters (M)':<18} {'Inference Time (ms)':<20} {'Disk Size (MB)':<15}")
+    print("-" * 95)
     
     for model_name, data in results.items():
         memory_gb = data['peak_memory_mb'] / 1024
         params_m = data['parameters'] / 1e6
         time_ms = data['mean_time_ms']
+        disk_mb = data.get('disk_size_mb', 0)
         
-        print(f"{model_name:<20} {memory_gb:<18.2f} {params_m:<18.1f} {time_ms:<20.0f}")
+        print(f"{model_name:<20} {memory_gb:<18.2f} {params_m:<18.1f} {time_ms:<20.0f} {disk_mb:<15.0f}")
     
-    print("-" * 80)
+    print("-" * 95)
     print()
 
 
@@ -354,18 +364,20 @@ def generate_latex_table(results: dict, output_path: str = None, batch_size: int
     memories = [data['peak_memory_mb'] / 1024 for data in results.values()]
     params = [data['parameters'] / 1e6 for data in results.values()]
     times = [data['mean_time_ms'] for data in results.values()]
+    disks = [data.get('disk_size_mb', 0) for data in results.values()]
     
     best_memory = min(memories)
     best_params = min(params)
     best_time = min(times)
+    best_disk = min(disks) if disks else 0
     
     latex = r"""\begin{table}[t]
 \centering
 \caption{Computational Efficiency Comparison of Our Approach Against State-of-the-Art Geo-Localization Methods}
 \label{tab:prior_art_comparison}
-\begin{tabular}{lccc}
+\begin{tabular}{lcccc}
 \toprule
-Model & \begin{tabular}[c]{@{}c@{}}GPU\\Memory (GB)\end{tabular} & \begin{tabular}[c]{@{}c@{}}Parameter\\Count (M)\end{tabular} & \begin{tabular}[c]{@{}c@{}}GPU Inference\\Time (ms)\end{tabular} \\
+Model & \begin{tabular}[c]{@{}c@{}}GPU\\Memory (GB)\end{tabular} & \begin{tabular}[c]{@{}c@{}}Parameter\\Count (M)\end{tabular} & \begin{tabular}[c]{@{}c@{}}GPU Inference\\Time (ms)\end{tabular} & \begin{tabular}[c]{@{}c@{}}Disk\\Size (MB)\end{tabular} \\
 \midrule
 """
     
@@ -373,13 +385,15 @@ Model & \begin{tabular}[c]{@{}c@{}}GPU\\Memory (GB)\end{tabular} & \begin{tabula
         memory_gb = data['peak_memory_mb'] / 1024
         params_m = data['parameters'] / 1e6
         time_ms = int(round(data['mean_time_ms']))
+        disk_mb = int(round(data.get('disk_size_mb', 0)))
         
         # Format with bold for best values
         mem_str = f"\\textbf{{{memory_gb:.2f}}}" if abs(memory_gb - best_memory) < 0.01 else f"{memory_gb:.2f}"
         param_str = f"\\textbf{{{params_m:.1f}}}" if abs(params_m - best_params) < 0.1 else f"{params_m:.1f}"
         time_str = f"\\textbf{{{time_ms}}}" if abs(time_ms - best_time) < 1 else f"{time_ms}"
+        disk_str = f"\\textbf{{{disk_mb}}}" if abs(disk_mb - best_disk) < 1 else f"{disk_mb}"
         
-        latex += f"{model_name} & {mem_str} & {param_str} & {time_str} \\\\\n"
+        latex += f"{model_name} & {mem_str} & {param_str} & {time_str} & {disk_str} \\\\\n"
     
     latex += r"""\bottomrule
 \end{tabular}
@@ -446,10 +460,12 @@ def main():
                 args.num_warmup, args.num_iterations
             )
             benchmark_results['parameters'] = count_parameters(model)
+            benchmark_results['disk_size_mb'] = get_model_disk_size_mb(model)
             results['VAE-Transformer'] = benchmark_results
             print(f"  Parameters: {benchmark_results['parameters'] / 1e6:.1f}M")
             print(f"  Peak Memory: {benchmark_results['peak_memory_mb'] / 1024:.2f} GB")
             print(f"  Inference Time: {benchmark_results['mean_time_ms']:.1f} ± {benchmark_results['std_time_ms']:.1f} ms")
+            print(f"  Disk Size: {benchmark_results['disk_size_mb']:.0f} MB")
             del model
             torch.cuda.empty_cache()
         except Exception as e:
@@ -469,10 +485,12 @@ def main():
                 args.num_warmup, args.num_iterations
             )
             benchmark_results['parameters'] = count_parameters(model)
+            benchmark_results['disk_size_mb'] = get_model_disk_size_mb(model)
             results['VIGOR (SAFA)'] = benchmark_results
             print(f"  Parameters: {benchmark_results['parameters'] / 1e6:.1f}M")
             print(f"  Peak Memory: {benchmark_results['peak_memory_mb'] / 1024:.2f} GB")
             print(f"  Inference Time: {benchmark_results['mean_time_ms']:.1f} ± {benchmark_results['std_time_ms']:.1f} ms")
+            print(f"  Disk Size: {benchmark_results['disk_size_mb']:.0f} MB")
             del model
             torch.cuda.empty_cache()
         except Exception as e:
@@ -492,10 +510,12 @@ def main():
                 args.num_warmup, args.num_iterations
             )
             benchmark_results['parameters'] = count_parameters(model)
+            benchmark_results['disk_size_mb'] = get_model_disk_size_mb(model)
             results['TransGeo'] = benchmark_results
             print(f"  Parameters: {benchmark_results['parameters'] / 1e6:.1f}M")
             print(f"  Peak Memory: {benchmark_results['peak_memory_mb'] / 1024:.2f} GB")
             print(f"  Inference Time: {benchmark_results['mean_time_ms']:.1f} ± {benchmark_results['std_time_ms']:.1f} ms")
+            print(f"  Disk Size: {benchmark_results['disk_size_mb']:.0f} MB")
             del model
             torch.cuda.empty_cache()
         except Exception as e:
@@ -526,6 +546,7 @@ def main():
             'Parameters (M)': [r['parameters'] / 1e6 for r in results.values()],
             'Inference Time (ms)': [r['mean_time_ms'] for r in results.values()],
             'Inference Time Std (ms)': [r['std_time_ms'] for r in results.values()],
+            'Disk Size (MB)': [r.get('disk_size_mb', 0) for r in results.values()],
         })
         df.to_csv(csv_output, index=False)
         print(f"\nResults saved to: {csv_output}")
