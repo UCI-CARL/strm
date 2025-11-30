@@ -1,0 +1,17 @@
+torchvision
+torch
+tensorboard
+numpy
+pandas
+Pillow
+gdown
+opencv-python
+folium
+geopy
+matplotlib
+scikit-image
+selenium
+pytz
+seaborn
+statannotations
+tabulate
