@@ -25,6 +25,8 @@ SKIP_FRAMES = 2
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--source', type=str, default="data/tesla")
+    parser.add_argument('--satellite_map', type=str, default="tesla_satellite.png",
+                        help='Path to the Long Beach satellite map image')
     parser.add_argument('--redo', default=False, action="store_true")
     parser.add_argument('--debug', default=False, action="store_true")
     return parser.parse_args()
@@ -192,7 +194,8 @@ def get_sensor_data_for_timestamp(timestamp, sensor_data):
 
 def process_video_parallel(args_tuple):
     """Process a single video and store frames in binary cache"""
-    video_path, date_dir, rtk_data, sensor_data, debug_mode = args_tuple
+    video_path, date_dir, rtk_data, sensor_data, run_args = args_tuple
+    debug_mode = run_args.debug
     print(f"Processing video: {video_path}")
 
     extracted_frame_dir = os.path.join(date_dir, "extracted_frames")
@@ -212,7 +215,11 @@ def process_video_parallel(args_tuple):
     ms_per_frame = 1000.0 / fps
 
     # Load map images
-    tesla_satellite = Image.open('tesla_satellite.png')
+    if not os.path.exists(run_args.satellite_map):
+        raise FileNotFoundError(
+            f"Satellite map not found: {run_args.satellite_map}. "
+            "Pass --satellite_map with the path to the Tesla satellite image.")
+    tesla_satellite = Image.open(run_args.satellite_map)
     tesla_satellite_meters_per_pixel = 1300 / tesla_satellite.width
     long_beach_center = [33.76580617474305, -118.18830834360021]
 
@@ -372,9 +379,9 @@ def process_date_directory(date_dir, args):
         Executor = concurrent.futures.ProcessPoolExecutor
         # cpu count - 1 to leave one core for other processes
         if torch.cuda.is_available():
-            workers = os.cpu_count() - 1
+            workers = max(1, (os.cpu_count() or 1) - 1)
         else:
-            workers = os.cpu_count() - 4
+            workers = max(1, (os.cpu_count() or 1) - 4)
 
     with Executor(max_workers=workers) as executor:
         results = list(executor.map(process_video_parallel, process_args))
